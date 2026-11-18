@@ -102,6 +102,7 @@ def check_stage(stage, at, stage_ids, source_ids):
     register(stage["id"], f"{at}.id", stage_ids)
     string(stage["title"], f"{at}.title")
     node_ids = set()
+    used_sources = set()
     for index, node in enumerate(list_value(stage["nodes"], f"{at}.nodes", nonempty=True)):
         here = f"{at}.nodes[{index}]"
         record(node, here, ("id", "label", "refs"), ("detail", "kind"))
@@ -115,29 +116,82 @@ def check_stage(stage, at, stage_ids, source_ids):
             ref = register(ref, f"{here}.refs", refs)
             if ref not in source_ids:
                 raise ValueError(f"{here}.refs: unknown source ID {ref!r}")
+        used_sources.update(refs)
 
     check_edges(stage["edges"], f"{at}.edges", node_ids, "stage node")
+    return used_sources
 
 
-def validate(data):
-    record(data, "document", ("version", "title", "sources", "stages"), ("sourceLabel", "stageLinks"))
+def check_version(data, at):
     if type(data["version"]) is not int or data["version"] != 1:
-        raise ValueError("document.version: expected integer 1")
+        raise ValueError(f"{at}.version: expected integer 1")
+
+
+def check_document_header(data, indexed=False):
+    required = ("version", "title", "stages")
+    optional = ("sourceLabel", "stageLinks")
+    if indexed:
+        record(data, "document", required, (*optional, "sourceTranslations"))
+    else:
+        record(data, "document", (*required, "sources"), optional)
+    check_version(data, "document")
     string(data["title"], "document.title")
     optional_strings(data, "document", "sourceLabel")
+
+
+def check_sources(value, at):
     source_ids = set()
-    for index, source in enumerate(list_value(data["sources"], "sources", nonempty=True)):
-        here = f"sources[{index}]"
+    for index, source in enumerate(list_value(value, at, nonempty=True)):
+        here = f"{at}[{index}]"
         record(source, here, ("id", "locator", "text"), ("zh",))
         register(source["id"], f"{here}.id", source_ids)
         string(source["locator"], f"{here}.locator")
         string(source["text"], f"{here}.text")
         optional_strings(source, here, "zh")
+    return source_ids
+
+
+def check_stages(data, source_ids):
     stage_ids = set()
+    used_sources = set()
     for index, stage in enumerate(list_value(data["stages"], "stages", nonempty=True)):
-        check_stage(stage, f"stages[{index}]", stage_ids, source_ids)
+        used_sources.update(check_stage(stage, f"stages[{index}]", stage_ids, source_ids))
     if "stageLinks" in data:
         check_edges(data["stageLinks"], "stageLinks", stage_ids, "stage")
+    return used_sources
+
+
+def validate(data):
+    check_document_header(data)
+    check_stages(data, check_sources(data["sources"], "sources"))
+
+
+def apply_source_index(data, index):
+    """Resolve cited IDs to source excerpts without retyping or modifying them."""
+    check_document_header(data, indexed=True)
+    record(index, "source index", ("version", "sourceLabel", "sources"))
+    check_version(index, "source index")
+    string(index["sourceLabel"], "source index.sourceLabel")
+    source_ids = check_sources(index["sources"], "source index.sources")
+    used_sources = check_stages(data, source_ids)
+
+    translations = data.get("sourceTranslations", {})
+    if not isinstance(translations, dict):
+        raise ValueError("document.sourceTranslations: expected an object")
+    selected = {source["id"]: dict(source) for source in index["sources"]
+                if source["id"] in used_sources}
+    for source_id, translation in translations.items():
+        location = f"document.sourceTranslations[{source_id!r}]"
+        if source_id not in selected:
+            raise ValueError(f"{location}: expected an ID cited by a workflow node")
+        if "zh" in selected[source_id]:
+            raise ValueError(f"{location}: the index already contains Chinese source text")
+        selected[source_id]["zh"] = string(translation, location)
+
+    result = {key: value for key, value in data.items() if key != "sourceTranslations"}
+    result.setdefault("sourceLabel", index["sourceLabel"])
+    result["sources"] = list(selected.values())
+    return result
 
 
 def unique_keys(pairs):
@@ -147,6 +201,10 @@ def unique_keys(pairs):
             raise ValueError(f"duplicate JSON field {key!r}")
         result[key] = value
     return result
+
+
+def read_json(path):
+    return json.loads(path.read_text(encoding="utf-8-sig"), object_pairs_hook=unique_keys)
 
 
 def render(data, template):
@@ -183,6 +241,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("data", type=Path, help="UTF-8 JSON workflow data")
     parser.add_argument("output", nargs="?", type=Path, help="output HTML file")
+    parser.add_argument("--source-index", type=Path, help="resolve references from an exact source index")
     parser.add_argument("--check", action="store_true", help="validate data without generating HTML")
     parser.add_argument("--force", action="store_true", help="overwrite the output file")
     args = parser.parse_args()
@@ -191,13 +250,19 @@ def main():
     if not args.check and args.output is None:
         parser.error("output is required unless --check is supplied")
     try:
-        data = json.loads(args.data.read_text(encoding="utf-8-sig"), object_pairs_hook=unique_keys)
-        validate(data)
+        data = read_json(args.data)
+        if args.source_index is None:
+            validate(data)
+        else:
+            data = apply_source_index(data, read_json(args.source_index))
         if not args.check:
             if args.output.suffix.lower() != ".html":
                 raise ValueError("output must have an .html extension")
-            if args.output.resolve() in {args.data.resolve(), TEMPLATE.resolve()}:
-                raise ValueError("output must differ from the input and template")
+            protected = {args.data.resolve(), TEMPLATE.resolve()}
+            if args.source_index is not None:
+                protected.add(args.source_index.resolve())
+            if args.output.resolve() in protected:
+                raise ValueError("output must differ from the input, source index and template")
             write_page(args.output, render(data, TEMPLATE.read_text(encoding="utf-8")), args.force)
     except (OSError, ValueError) as error:
         print(f"build_reader: {error}", file=sys.stderr)
