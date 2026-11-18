@@ -1,0 +1,967 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>图文联动阅读</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --page: light-dark(#f7f8f5,#141916);
+  --panel: light-dark(#fff,#1b211d);
+  --ink: light-dark(#1a2d23,#e9f2eb);
+  --muted: light-dark(#4c6155,#b1c1b5);
+  --line: light-dark(#cad6cc,#4c6253);
+  --arrow: light-dark(#65796c,#9bb6a3);
+  --active: light-dark(#095e52,#91e6cf);
+  --highlight: light-dark(#e5f5ec,#193b30);
+  --warning: light-dark(#754413,#f5c278);
+  --warning-bg: light-dark(#fff6e5,#382b1a);
+  font: 16px/1.55 system-ui,"Microsoft YaHei","PingFang SC",sans-serif;
+  background: var(--page);
+  color: var(--ink);
+}
+* { box-sizing: border-box; }
+body { margin: 0; }
+button { font: inherit; color: inherit; cursor: pointer; }
+button:focus-visible, summary:focus-visible, [tabindex]:focus-visible {
+  outline: 2px solid var(--active);
+  outline-offset: 3px;
+}
+[hidden] { display: none !important; }
+main { max-width: 1440px; padding: clamp(12px,3vw,36px); margin: auto; }
+h1,h2,h3,p { margin: 0; overflow-wrap: anywhere; }
+h1 { font-size: clamp(1.45rem,3vw,2.15rem); line-height: 1.28; }
+h2 { font-size: 1rem; }
+h3 { font-size: .94rem; }
+.meta { margin-top: .45rem; color: var(--muted); font-size: .875rem; }
+nav { display: flex; flex-wrap: wrap; gap: .5rem; margin-block: 1rem; }
+.stage, .clear {
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: .45rem .75rem;
+  background: var(--panel);
+}
+.stage[aria-pressed=true] { background: var(--ink); border-color: var(--ink); color: var(--panel); }
+.status-bar {
+  display: flex;
+  justify-content: space-between;
+  gap: .5rem;
+  align-items: center;
+  min-height: 2.6rem;
+  margin-bottom: .55rem;
+  color: var(--muted);
+  font-size: .85rem;
+}
+.board { display: grid; gap: 1rem; min-width: 0; }
+.board[data-layout=side] { grid-template-columns: minmax(0,1fr) var(--flow-width); }
+.board[data-layout=side] .evidence { order: -1; }
+.pane { min-width: 0; overflow: clip; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+.pane-heading { padding: .7rem .85rem; border-bottom: 1px solid var(--line); }
+.pane-heading p { font-size: .79rem; margin-top: .1rem; color: var(--muted); }
+.graph-scroll,.source-scroll { overflow: auto; scrollbar-gutter: stable; }
+.graph-scroll { max-height: 62vh; max-height: 62svh; }
+.source-scroll { max-height: 62vh; max-height: 62svh; }
+.board[data-layout=stack] .graph-scroll { max-height: 52vh; max-height: 52svh; }
+.diagram { position: relative; margin-inline: auto; min-height: 76px; }
+.lines { position: absolute; inset: 0; pointer-events: none; }
+.rows { position: relative; display: grid; row-gap: 70px; padding: 18px 33px; }
+.rank { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0,1fr); align-items: stretch; gap: 24px; }
+.node {
+  position: relative;
+  min-width: 0;
+  min-height: 48px;
+  display: grid;
+  align-content: center;
+  gap: .2rem;
+  padding: .55rem .55rem;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--panel);
+  line-height: 1.36;
+  overflow-wrap: anywhere;
+  text-align: center;
+  font-size: .9rem;
+  font-weight: 600;
+}
+.rank[data-count="1"] .node { width: min(100%,340px); justify-self: center; }
+.node small { font-weight: 500; font-size: .73rem; color: var(--muted); }
+.node[data-kind=issue] { border-color: var(--warning); background: var(--warning-bg); }
+.node[data-kind=gap], .node[data-kind=note], .node[data-kind=plan] { border-style: dashed; }
+.node.is-active,.source.is-active { border-color: var(--active); background: var(--highlight); }
+.node.is-active { box-shadow: 0 0 0 2px var(--active); }
+.node[aria-pressed=true] { box-shadow: inset 0 0 0 2px var(--active); }
+.node:hover { border-color: var(--active); }
+.edge-labels { position: absolute; inset: 0; pointer-events: none; }
+.edge-label {
+  position: absolute;
+  transform: translate(-50%,-50%);
+  padding: 2px 4px;
+  max-width: 124px;
+  border-radius: 4px;
+  background: var(--panel);
+  color: var(--muted);
+  text-align: center;
+  overflow-wrap: anywhere;
+  font-size: .73rem;
+  line-height: 1.2;
+}
+.related { padding: .7rem .85rem; border-bottom: 1px solid var(--line); }
+.related p { color: var(--muted); font-size: .85rem; margin-top: .2rem; white-space: pre-wrap; }
+.related-list:empty { display: none; }
+.source-list { padding: .55rem; display: grid; gap: .4rem; }
+.source {
+  min-width: 0;
+  border: 1px solid transparent;
+  border-left: 3px solid var(--line);
+  padding: .55rem;
+  border-radius: 4px;
+  overflow-wrap: anywhere;
+}
+.source-hit {
+  display: block;
+  text-align: left;
+  border: 0;
+  padding: .3rem .2rem;
+  width: 100%;
+  background: transparent;
+  color: var(--active);
+  min-height: 44px;
+  font-size: .85rem;
+  font-weight: 600;
+}
+.source-text { white-space: pre-wrap; font-size: .92rem; }
+.source details { margin-top: .4rem; }
+details > summary { color: var(--muted); cursor: pointer; }
+details .source-text { margin-top: .32rem; }
+.all-sources > summary { padding: .75rem .85rem; }
+#compact-list { padding: .55rem .85rem .7rem; }
+.foot { font-size: .82rem; color: var(--muted); margin-top: .75rem; }
+.overview-heading {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .55rem;
+  background: var(--panel);
+}
+.overview-toggle { min-height: 44px; color: var(--active); font-weight: 600; }
+.overview-scroll { overflow: auto; max-height: 74vh; max-height: 74svh; }
+.overview-world { position: relative; width: max-content; min-width: 100%; }
+.overview-lanes { display: flex; align-items: flex-start; gap: 62px; padding: 0 30px 30px; position: relative; }
+.overview-lane { flex: 0 0 var(--lane-width); min-width: 0; }
+.overview-phase-block { height: var(--phase-height); text-align: center; }
+.overview-phase { width: 100%; min-height: 58px; background: var(--highlight); border-color: var(--active); }
+.overview-phase:hover,.overview-action:hover { background: var(--highlight); }
+.overview-phase-controls,.overview-branch-controls { display: grid; gap: 5px; margin-top: 5px; }
+.overview-steps { display: grid; padding-inline: 14px; padding-top: 44px; gap: 48px; }
+.overview-steps:empty { display: none; }
+.overview-step { min-width: 0; align-self: start; text-align: center; }
+.overview-action { width: 100%; }
+.overview-branch-tag {
+  display: block; padding: .18rem .3rem; font-size: .76rem; line-height: 1.35;
+  color: var(--muted); overflow-wrap: anywhere;
+}
+.overview-branch-toggle {
+  display: block; min-height: 40px; width: 100%; border: 1px solid var(--line);
+  border-radius: 6px; background: var(--panel); line-height: 1.32;
+  padding: .24rem .42rem; color: var(--active); font-size: .76rem;
+  overflow-wrap: anywhere;
+}
+.overview-branch-toggle:hover { background: var(--highlight); }
+.overview-branch-toggle[aria-expanded=true] { border-color: var(--active); }
+.overview-world .edge-label { max-width: 145px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+@media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1 id="page-title">图文联动阅读</h1>
+    <p class="meta" id="source-label" hidden></p>
+    <p class="meta" id="reading-help"></p>
+  </header>
+  <nav id="stages" aria-label="流程阶段"></nav>
+  <section class="pane overview" id="overview" aria-labelledby="overview-title">
+    <div class="pane-heading overview-heading">
+      <div>
+        <h2 id="overview-title">全文流程</h2>
+        <p id="overview-help"></p>
+      </div>
+      <button class="stage overview-toggle" type="button" id="overview-toggle" aria-expanded="false" aria-controls="overview-map">展开全部</button>
+    </div>
+    <div id="overview-map">
+      <div class="overview-scroll" id="overview-scroll" tabindex="0" aria-label="横向全文流程，可滚动查看所有阶段">
+        <div class="overview-world" id="overview-world">
+          <canvas class="lines" id="overview-arrows" aria-hidden="true"></canvas>
+          <div class="overview-lanes" id="overview-lanes"></div>
+          <div class="edge-labels" id="overview-labels" aria-hidden="true"></div>
+        </div>
+      </div>
+      <ul id="overview-edge-descriptions" class="sr" aria-label="总图节点间的连接"></ul>
+    </div>
+  </section>
+  <div class="status-bar" id="detail-status" hidden>
+    <p id="status" aria-live="polite"></p>
+    <button id="clear" class="clear" type="button" hidden>解除锁定</button>
+  </div>
+  <div class="board" id="board" data-layout="stack" hidden>
+    <section class="pane flow" aria-labelledby="flow-title">
+      <div class="pane-heading">
+        <h2 id="flow-title">执行流程</h2>
+        <p id="graph-help"></p>
+      </div>
+      <div class="graph-scroll" id="graph-scroll" tabindex="0" aria-label="可滚动的流程图">
+        <div class="diagram" id="diagram">
+          <canvas class="lines" id="arrows" aria-hidden="true"></canvas>
+          <div class="rows" id="rows"></div>
+          <div class="edge-labels" id="edge-labels" aria-hidden="true"></div>
+        </div>
+      </div>
+      <ul id="edge-descriptions" class="sr" aria-label="节点间的连接"></ul>
+    </section>
+    <section class="pane evidence" aria-labelledby="evidence-title">
+      <div class="pane-heading"><h2 id="evidence-title">文字与原文</h2></div>
+      <div class="source-scroll" id="source-scroll">
+        <div class="related">
+          <h3 id="related-title">当前节点</h3>
+          <p id="related-detail"></p>
+        </div>
+        <div id="compact-list" class="related-list source-list"></div>
+        <details class="all-sources" id="all-sources">
+          <summary>展开本阶段完整文字</summary>
+          <div class="source-list" id="source-list"></div>
+        </details>
+      </div>
+    </section>
+  </div>
+  <p class="foot" id="footer"></p>
+</main>
+<script type="application/json" id="reader-data"><!--READER_DATA--></script>
+<script>
+(() => {
+  'use strict';
+  /*OVERVIEW_LOGIC*/
+  const data = JSON.parse(document.getElementById('reader-data').textContent);
+  const $ = id => document.getElementById(id);
+  const sourceMap = new Map(data.sources.map(source => [source.id, source]));
+  const sourceOrder = new Map(data.sources.map((source, index) => [source.id, index]));
+  const kindLabels = {
+    decision: '判断', issue: '异常', check: '验证', gap: '资料缺口',
+    note: '说明', plan: '计划 / 建议', result: '结果'
+  };
+  const board = $('board');
+  const graphScroll = $('graph-scroll');
+  const sourceScroll = $('source-scroll');
+  const graph = $('diagram');
+  const canvas = $('arrows');
+  const overview = $('overview');
+  let stage;
+  let layout = '';
+  let desiredWidth = 0;
+  let lock = null;
+  let hover = null;
+  let focused = null;
+  let previewKey = '';
+  let activeStageIndex = -1;
+  let frame = 0;
+  let overviewExpanded = false;
+  const overviewBranchChoices = new Map();
+  let overviewPhaseChoices = null;
+  let overviewScene = null;
+  let overviewFrame = 0;
+
+  function element(tag, className, text) {
+    const result = document.createElement(tag);
+    if (className) result.className = className;
+    if (text != null) result.textContent = text;
+    return result;
+  }
+
+  function layers(section) {
+    const ranks = new Map(section.nodes.map(node => [node.id, 0]));
+    const flow = section.edges.filter(edge => edge.kind !== 'return');
+    for (let i = 0; i < section.nodes.length; i++) {
+      let changed = false;
+      for (const edge of flow) {
+        const rank = ranks.get(edge.from) + (edge.kind === 'note' ? 0 : 1);
+        if (rank > ranks.get(edge.to)) {
+          ranks.set(edge.to, rank);
+          changed = true;
+        }
+      }
+      if (!changed) break;
+    }
+    const result = [];
+    for (const node of section.nodes) {
+      const rank = ranks.get(node.id);
+      (result[rank] ||= []).push(node);
+    }
+    return result.filter(Boolean);
+  }
+
+  function fillRows(target, rows, makeNode) {
+    target.replaceChildren(...rows.map(row => {
+      const rank = element('div','rank');
+      rank.dataset.count = row.length;
+      rank.append(...row.map(makeNode));
+      return rank;
+    }));
+  }
+
+  function graphWidth(rows, minimum = 148) {
+    return Math.max(220, ...rows.map(row => row.length * minimum + (row.length - 1) * 24 + 66));
+  }
+
+  function describeEdges(target, section) {
+    const names = new Map(section.nodes.map(node => [node.id,node.label]));
+    const linkNames = {next:'接着',branch:'分支',return:'返回',note:'说明',collapsed:'折叠的子分支'};
+    target.replaceChildren(...section.edges.map(edge => {
+      const relation = linkNames[edge.kind || 'next'];
+      return element('li','',names.get(edge.from) + ' → ' + names.get(edge.to) +
+        '（' + relation + (edge.label ? '，' + edge.label : '') + '）');
+    }));
+  }
+
+  function nodeButton(node) {
+    const button = element('button', 'node');
+    button.type = 'button';
+    button.dataset.node = node.id;
+    button.dataset.kind = node.kind || 'action';
+    button.setAttribute('aria-pressed', 'false');
+    button.append(element('span', '', node.label));
+    if (kindLabels[node.kind]) button.append(element('small', '', kindLabels[node.kind]));
+    return button;
+  }
+
+  function sourceArticle(source, showOriginal) {
+    const article = element('article', 'source');
+    article.dataset.source = source.id;
+    const locator = element('button', 'source-hit', source.locator || source.id);
+    locator.type = 'button';
+    locator.dataset.sourceButton = source.id;
+    locator.setAttribute('aria-label', (source.locator || source.id) + '，锁定对应节点');
+    locator.setAttribute('aria-pressed', 'false');
+    article.append(locator);
+    article.append(element('p', 'source-text', source.zh || source.text));
+    if (source.zh && source.zh !== source.text) {
+      if (showOriginal) {
+        article.append(element('p', 'meta', '原文'));
+        article.append(element('p', 'source-text', source.text));
+      } else {
+        const details = element('details');
+        details.append(element('summary', '', '查看原文'), element('p', 'source-text', source.text));
+        article.append(details);
+      }
+    }
+    return article;
+  }
+
+  function orderedRefs(refs) {
+    return [...new Set(refs)].sort((a,b) => sourceOrder.get(a) - sourceOrder.get(b));
+  }
+
+  function selectNavigation(index) {
+    for (const button of $('stages').querySelectorAll('button')) {
+      button.setAttribute('aria-pressed', String(Number(button.dataset.index) === index));
+    }
+  }
+
+  function setStage(index, nodeId) {
+    activeStageIndex = index;
+    stage = data.stages[index];
+    overview.hidden = true;
+    board.hidden = $('detail-status').hidden = false;
+    $('reading-help').textContent = '悬停文字或节点查看对应关系。点按锁定，再次点按或按 Esc 解除。';
+    hover = focused = null;
+    lock = nodeId ? {type:'node',id:nodeId} : null;
+    previewKey = '';
+    const rows = layers(stage);
+    desiredWidth = graphWidth(rows);
+    fillRows($('rows'),rows,nodeButton);
+    const usedRefs = orderedRefs(stage.nodes.flatMap(n => n.refs));
+    $('source-list').replaceChildren(...usedRefs.map(id => sourceArticle(sourceMap.get(id),false)));
+    describeEdges($('edge-descriptions'),stage);
+    $('flow-title').textContent = stage.title;
+    $('footer').textContent = '实线为顺序或条件分支，虚线为说明，点线为回退。';
+    selectNavigation(index);
+    graphScroll.scrollTop = graphScroll.scrollLeft = sourceScroll.scrollTop = 0;
+    $('all-sources').open = false;
+    layout = '';
+    arrange();
+    if (nodeId) {
+      const node = Array.from($('rows').querySelectorAll('.node')).find(item => item.dataset.node === nodeId);
+      node?.focus({preventScroll:true});
+      scrollWithin(graphScroll,node);
+      locateEvidence(nodeId,false);
+    }
+  }
+
+  function openStageFromOverview(index, nodeId) {
+    setStage(index,nodeId);
+    $('stages').scrollIntoView({block:'start'});
+    if (!nodeId) $('stages').querySelector('[aria-pressed=true]').focus({preventScroll:true});
+  }
+
+  const overviewStageMap = {
+    nodes: data.stages.map((section,index) => ({id:section.id,label:section.title,index})),
+    edges: data.stageLinks ?? data.stages.slice(1).map((section,index) => ({
+      from:data.stages[index].id,to:section.id,kind:'next'
+    }))
+  };
+  const branchNames = {return:'回退',note:'说明',branch:'条件分支',next:'分支路径'};
+
+  function toggleOverviewBranch(entry, stageId, entries, stageLevel, button) {
+    const all = entries.filter(item => item.expandable).map(item => item.index);
+    const saved = stageLevel ? overviewPhaseChoices : overviewBranchChoices.get(stageId);
+    const choices = new Set(saved ?? (overviewExpanded ? all : []));
+    if (choices.has(entry.index)) choices.delete(entry.index);
+    else choices.add(entry.index);
+    const isDefault = overviewExpanded ? all.every(index => choices.has(index)) : !choices.size;
+    if (stageLevel) overviewPhaseChoices = isDefault ? null : choices;
+    else if (isDefault) overviewBranchChoices.delete(stageId);
+    else overviewBranchChoices.set(stageId,choices);
+    renderOverview(button);
+  }
+
+  function branchControls(stageId, entries, targetId, choices, full, stageLevel) {
+    const controls = element('div',stageLevel ? 'overview-phase-controls' : 'overview-branch-controls');
+    for (const entry of entries.filter(item => item.edge.to === targetId)) {
+      const {edge,index,expandable} = entry;
+      const name = edge.label || branchNames[edge.kind || 'next'];
+      if (!expandable) {
+        if (!stageLevel) controls.append(element('small','overview-branch-tag',name));
+        continue;
+      }
+      const open = full || choices.has(index);
+      const button = element('button','overview-branch-toggle',(open ? '▾ ' : '▸ ') + name);
+      button.type = 'button';
+      button.dataset.stageId = stageId;
+      button.dataset.edgeIndex = String(index);
+      button.dataset.overviewKey = JSON.stringify([stageLevel,stageId,index]);
+      button.setAttribute('aria-expanded',String(open));
+      button.setAttribute('aria-label',(open ? '收起子分支：' : '展开子分支：') + name);
+      button.addEventListener('click',() => toggleOverviewBranch(entry,stageId,entries,stageLevel,button));
+      controls.append(button);
+    }
+    return controls.children.length ? controls : null;
+  }
+
+  function overviewLane(phase, phaseProjection, phasesOpen, allPhases) {
+    const section = data.stages[phase.index];
+    const saved = overviewBranchChoices.get(section.id);
+    const choices = saved ?? new Set();
+    const full = overviewExpanded && !saved;
+    const projected = projectStage(section,choices,full,overviewExpanded);
+    const expanded = overviewExpanded || choices.size;
+    const levels = expanded ? layers(projected) : projected.nodes.map(node => [node]);
+    const lane = element('div','overview-lane');
+    lane.style.setProperty('--lane-width',Math.max(225, graphWidth(levels) - 28) + 'px');
+    const header = element('div','overview-phase-block');
+    const title = element('button','node overview-phase',phase.label);
+    title.type = 'button';
+    title.dataset.stageId = phase.id;
+    title.addEventListener('click',() => openStageFromOverview(phase.index));
+    header.append(title);
+    const phaseControls = branchControls(phase.id,phaseProjection.branchEntries,phase.id,phasesOpen,allPhases,true);
+    if (phaseControls) header.append(phaseControls);
+    const steps = element('div','overview-steps');
+    const positions = new Map();
+    fillRows(steps,levels,node => {
+      const step = element('div','overview-step');
+      const action = nodeButton(node);
+      action.classList.add('overview-action');
+      action.removeAttribute('aria-pressed');
+      action.dataset.stageId = section.id;
+      action.addEventListener('click',() => openStageFromOverview(phase.index,node.id));
+      step.append(action);
+      const controls = branchControls(section.id,projected.branchEntries,node.id,choices,full,false);
+      if (controls) step.append(controls);
+      positions.set(node.id,{action,step});
+      return step;
+    });
+    lane.append(header,steps);
+    return {lane,header,title,positions,projected};
+  }
+
+  function queueOverviewDraw() {
+    if (overview.hidden || overviewFrame) return;
+    overviewFrame = requestAnimationFrame(() => {
+      overviewFrame = 0;
+      if (!overview.hidden && overviewScene) drawOverview(overviewScene);
+    });
+  }
+
+  function renderOverview(anchor) {
+    const scroller = $('overview-scroll');
+    const previous = anchor?.getBoundingClientRect();
+    const anchorKey = anchor?.dataset.overviewKey;
+    const allPhases = overviewExpanded && !overviewPhaseChoices;
+    const phasesOpen = overviewPhaseChoices ?? new Set();
+    const phaseProjection = projectStageMap(overviewStageMap,phasesOpen,allPhases);
+    const lanes = new Map(phaseProjection.nodes.map(phase => [
+      phase.id, overviewLane(phase,phaseProjection,phasesOpen,allPhases)
+    ]));
+    const rails = phaseRails(phaseProjection);
+    $('overview-lanes').style.paddingTop = (rails.count * 38 + 22) + 'px';
+    $('overview-lanes').replaceChildren(...Array.from(lanes.values(),column => column.lane));
+    const phaseHeight = Math.max(58,...Array.from(lanes.values(),column =>
+      Array.from(column.header.children).reduce((height,child) =>
+        height + child.offsetHeight + (child === column.title ? 0 : 5),0)));
+    $('overview-lanes').style.setProperty('--phase-height',phaseHeight + 'px');
+    const all = allPhases && !overviewBranchChoices.size;
+    const mixed = !all && (overviewExpanded || overviewPhaseChoices?.size || overviewBranchChoices.size);
+    const toggle = $('overview-toggle');
+    toggle.textContent = all ? '收起到一级分支' : '展开全部';
+    toggle.setAttribute('aria-expanded',String(all));
+    const state = all ? '全部分支已展开。' : mixed ? '部分子分支已展开。' : '当前显示阶段和一级分支。';
+    const scrollHint = scroller.scrollWidth > scroller.clientWidth + 1 ? ' 图内可横向滚动。' : '';
+    $('overview-help').textContent = state + ' 点箭头展开分支，点节点查看原文。' + scrollHint;
+    overviewScene = {lanes, phaseProjection, rails};
+    queueOverviewDraw();
+    if (anchorKey) {
+      const replacement = Array.from($('overview-lanes').querySelectorAll('[data-overview-key]'))
+        .find(button => button.dataset.overviewKey === anchorKey);
+      if (replacement) {
+        const current = replacement.getBoundingClientRect();
+        scroller.scrollLeft += current.left - previous.left;
+        scroller.scrollTop += current.top - previous.top;
+        replacement.focus({preventScroll:true});
+      }
+    }
+  }
+
+  function phaseRails(projection) {
+    const indexes = new Map(projection.nodes.map((node,index) => [node.id,index]));
+    const intervals = [];
+    const positions = new Map();
+    for (const edge of projection.edges) {
+      const from = indexes.get(edge.from), to = indexes.get(edge.to);
+      if (to === from + 1 && !edge.label && (edge.kind || 'next') === 'next') continue;
+      const range = [Math.min(from,to),Math.max(from,to)];
+      const free = intervals.findIndex(track => track.every(([left,right]) =>
+        range[1] < left || range[0] > right));
+      const position = free === -1 ? intervals.length : free;
+      (intervals[position] ||= []).push(range);
+      positions.set(edge,position);
+    }
+    return {count:intervals.length,positions};
+  }
+
+  function overviewBounds(item, origin) {
+    const rect = item.getBoundingClientRect();
+    return {l:rect.left-origin.left,r:rect.right-origin.left,t:rect.top-origin.top,
+      b:rect.bottom-origin.top,x:(rect.left+rect.right)/2-origin.left,y:(rect.top+rect.bottom)/2-origin.top};
+  }
+
+  function drawOverview({lanes,phaseProjection,rails}) {
+    const origin = $('overview-world').getBoundingClientRect();
+    if (!origin.width || !origin.height) return;
+    const ctx = prepareSurface($('overview-arrows'),origin.width,origin.height);
+    if (!ctx) return;
+    const labels = [];
+    const descriptions = [];
+
+    function connect(edge, points, labelPosition, fromLabel, toLabel, stageId) {
+      paintEdge(ctx,edge.kind,points);
+      if (edge.label && labelPosition) {
+        const label = element('span','edge-label',edge.label);
+        label.style.left = Math.max(76,Math.min(origin.width-76,labelPosition[0])) + 'px';
+        label.style.top = labelPosition[1] + 'px';
+        labels.push(label);
+      }
+      const relation = edge.kind === 'return' ? '回退' : edge.kind === 'anchor' ? '阶段关联' : '连线';
+      const item = element('li','',fromLabel + ' → ' + toLabel +
+        '（' + relation + (edge.label ? '，' + edge.label : '') + '）');
+      item.dataset.from = edge.from;
+      item.dataset.to = edge.to;
+      item.dataset.kind = edge.kind || 'next';
+      if (stageId) item.dataset.stageId = stageId;
+      descriptions.push(item);
+    }
+
+    for (const edge of phaseProjection.edges) {
+      const start = lanes.get(edge.from).title, end = lanes.get(edge.to).title;
+      const a = overviewBounds(start,origin), b = overviewBounds(end,origin);
+      const rail = rails.positions.get(edge);
+      let points = [[a.r,a.y],[b.l-5,b.y]];
+      let label;
+      if (rail !== undefined) {
+        const y = a.t - 20 - rail * 38;
+        const startX = edge.from === edge.to ? a.x-25 : a.x;
+        const endX = edge.from === edge.to ? b.x+25 : b.x;
+        points = [[startX,a.t],[startX,y],[endX,y],[endX,b.t-5]];
+        label = [(startX+endX)/2,y-7];
+      }
+      connect(edge,points,label,start.textContent,end.textContent);
+    }
+    for (const [stageId,lane] of lanes) {
+      const outer = overviewBounds(lane.lane,origin);
+      const start = overviewBounds(lane.title,origin);
+      const header = overviewBounds(lane.header,origin);
+      const steps = new Map(Array.from(lane.positions,([id,{action,step}]) => [
+        id,{rect:overviewBounds(action,origin),bottom:overviewBounds(step,origin).b,label:action.textContent}
+      ]));
+      const driven = new Set(lane.projected.edges.filter(edge => edge.kind !== 'return').map(edge => edge.to));
+      const roots = lane.projected.nodes.filter(node => !driven.has(node.id));
+      roots.forEach(node => {
+        const target = steps.get(node.id);
+        const rail = outer.l + 5;
+        connect({from:stageId,to:node.id,kind:'anchor'},[
+          [start.x,header.b],[start.x,header.b+14],[rail,header.b+14],
+          [rail,target.rect.y],[target.rect.l-5,target.rect.y]
+        ],null,lane.title.textContent,node.label,stageId);
+      });
+      for (const edge of lane.projected.edges) {
+        const source = steps.get(edge.from), target = steps.get(edge.to);
+        const a = source.rect, b = target.rect;
+        let points;
+        let label;
+        if (edge.kind === 'return' || b.t < a.t || b.t - source.bottom > 100) {
+          const rail = edge.kind === 'return' ? outer.l + 9 : outer.r - 7;
+          const below = source.bottom + 14;
+          points = [[a.x,source.bottom],[a.x,below],[rail,below],[rail,b.t-13],[b.x,b.t-13],[b.x,b.t-5]];
+          label = [(a.x+rail)/2,below+10];
+        } else if (Math.abs(b.t-a.t) < 1) {
+          const y = a.t-16;
+          points = [[a.x,a.t],[a.x,y],[b.x,y],[b.x,b.t-5]];
+          label = [(a.x+b.x)/2,y-8];
+        } else {
+          const y = (source.bottom+b.t)/2;
+          points = [[a.x,source.bottom],[a.x,y],[b.x,y],[b.x,b.t-5]];
+          label = [b.x,b.t-18];
+        }
+        connect(edge,points,label,source.label,target.label,stageId);
+      }
+    }
+    $('overview-labels').replaceChildren(...labels);
+    $('overview-edge-descriptions').replaceChildren(...descriptions);
+  }
+
+  function setOverview() {
+    activeStageIndex = -1;
+    board.hidden = $('detail-status').hidden = true;
+    overview.hidden = false;
+    lock = hover = focused = null;
+    $('reading-help').textContent = '浏览全文流程，再进入任一阶段核对原文。';
+    $('footer').textContent = data.stageLinks
+      ? '实线为顺序或条件分支，虚线为阶段关联或说明，点线为回退。'
+      : '横向箭头表示阶段阅读顺序。虚线表示阶段关联或说明，点线表示回退。';
+    selectNavigation(-1);
+    renderOverview();
+  }
+
+  function arrange() {
+    if (!stage || board.hidden) return;
+    const width = board.clientWidth;
+    const side = width >= desiredWidth + 330 + 32;
+    const nextLayout = side ? 'side' : 'stack';
+    if (layout !== nextLayout) {
+      board.dataset.layout = layout = nextLayout;
+      $('all-sources').open = side;
+      $('all-sources').querySelector('summary').textContent = side ? '本阶段文字' : '展开本阶段完整文字';
+      $('evidence-title').textContent = side ? '文字与原文' : '节点对应文字';
+      previewKey = '';
+    }
+    const allocation = Math.min(width - 346,
+      Math.max(desiredWidth + 16, Math.min(730, Math.round(width * .55))));
+    board.style.setProperty('--flow-width', allocation + 'px');
+    const contentWidth = Math.max(1, graphScroll.clientWidth - 1);
+    const overflow = desiredWidth > contentWidth && stage.nodes.length > 1;
+    graph.style.width = (overflow && desiredWidth > 230 ? desiredWidth : contentWidth) + 'px';
+    $('graph-help').textContent = overflow && desiredWidth > 230
+      ? '分支较宽，可在流程图内横向滚动。'
+      : layout === 'stack' ? '点选节点，在图下查看对应文字。' : '点选节点，定位左侧文字。';
+    refresh();
+    queueDraw();
+  }
+
+  function queueDraw() {
+    if (frame) cancelAnimationFrame(frame);
+    frame = requestAnimationFrame(draw);
+  }
+
+  function draw() {
+    frame = 0;
+    if (!stage || board.hidden) return;
+    drawDiagram(stage,graph,canvas,$('rows'),$('edge-labels'));
+  }
+
+  function prepareSurface(surface,width,height) {
+    const ratio = Math.min(devicePixelRatio || 1, 2, 8192 / Math.max(width,height));
+    surface.width = Math.ceil(width * ratio);
+    surface.height = Math.ceil(height * ratio);
+    surface.style.width = width + 'px';
+    surface.style.height = height + 'px';
+    const ctx = surface.getContext('2d');
+    if (!ctx) return null;
+    ctx.scale(ratio, ratio);
+    const theme = getComputedStyle(document.documentElement);
+    const arrowColor = theme.getPropertyValue('--arrow').trim();
+    const normal = theme.color;
+    const arrow = arrowColor.startsWith('light-dark') ? normal : arrowColor;
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = arrow;
+    ctx.fillStyle = arrow;
+    return ctx;
+  }
+
+  function paintEdge(ctx,kind,points) {
+    const dashed = ['note','collapsed','anchor'].includes(kind);
+    ctx.setLineDash(dashed ? [5,4] : kind === 'return' ? [2,3] : []);
+    ctx.beginPath();
+    points.forEach(([x,y],index) => index ? ctx.lineTo(x,y) : ctx.moveTo(x,y));
+    ctx.stroke();
+    ctx.setLineDash([]);
+    const [tipX,tipY] = points.at(-1);
+    const [prevX,prevY] = points.at(-2);
+    const angle = Math.atan2(tipY-prevY,tipX-prevX);
+    ctx.beginPath();
+    ctx.moveTo(tipX,tipY);
+    for (const delta of [-.48,.48]) {
+      ctx.lineTo(tipX - 8*Math.cos(angle+delta),tipY - 8*Math.sin(angle+delta));
+    }
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  function drawDiagram(section, diagram, surface, rows, edgeLabels) {
+    const graphRect = diagram.getBoundingClientRect();
+    const width = graphRect.width;
+    const height = graphRect.height;
+    if (!width || !height) return;
+    const ctx = prepareSurface(surface,width,height);
+    if (!ctx) return;
+    const locations = new Map(Array.from(rows.querySelectorAll('.node')).map(button => {
+      const box = button.getBoundingClientRect();
+      return [button.dataset.node, {
+        l: box.left-graphRect.left, r: box.right-graphRect.left,
+        t: box.top-graphRect.top, b: box.bottom-graphRect.top
+      }];
+    }));
+    const labels = [];
+    const labelRows = new Map();
+    const siblingCounts = new Map();
+    for (const edge of section.edges) {
+      const a = locations.get(edge.from);
+      const b = locations.get(edge.to);
+      const ax = (a.l+a.r)/2, bx = (b.l+b.r)/2;
+      const ay = (a.t+a.b)/2, by = (b.t+b.b)/2;
+      const isReturn = edge.kind === 'return';
+      let points;
+      let labelX;
+      let labelY;
+      if (isReturn || b.t-a.b > 85) {
+        const railIndex = siblingCounts.get(a.t) || 0;
+        siblingCounts.set(a.t,railIndex+1);
+        const rail = isReturn ? 11 + (railIndex % 3) * 6 : width - 11 - (railIndex % 3) * 6;
+        points = [[ax,a.b],[ax,a.b+15],[rail,a.b+15],[rail,b.t-16],[bx,b.t-16],[bx,b.t-4]];
+        labelX = isReturn ? Math.min(94,ax) : Math.max(width-94,ax);
+        labelY = a.b + 28;
+      } else if (Math.abs(a.t-b.t) < 1) {
+        const toRight = ax < bx;
+        const start = toRight ? a.r : a.l;
+        const end = toRight ? b.l-4 : b.r+4;
+        const adjacent = Math.abs(start-end) < 28;
+        if (adjacent) {
+          points = [[start,ay],[end,by]];
+          labelX = (start+end)/2;
+          labelY = Math.max(a.b,b.b) + 14;
+        } else {
+          const rail = a.t-10;
+          points = [[ax,a.t],[ax,rail],[bx,rail],[bx,b.t-3]];
+          labelX = (ax+bx)/2;
+          labelY = rail-8;
+        }
+      } else {
+        const gap = (a.b+b.t)/2;
+        points = [[ax,a.b],[ax,gap],[bx,gap],[bx,b.t-4]];
+        labelX = bx;
+        labelY = b.t-24;
+      }
+      paintEdge(ctx,edge.kind,points);
+      if (edge.label) {
+        const label = element('span','edge-label',edge.label);
+        const center = Math.max(64,Math.min(width-64,labelX));
+        const rowKey = Math.round(labelY/10);
+        const occupied = labelRows.get(rowKey) || [];
+        if (occupied.some(x => Math.abs(x-center)<112)) labelY -= 16;
+        occupied.push(center);
+        labelRows.set(rowKey,occupied);
+        label.style.left = center + 'px';
+        label.style.top = labelY + 'px';
+        labels.push(label);
+      }
+    }
+    edgeLabels.replaceChildren(...labels);
+  }
+
+  function selectionData(selection) {
+    if (!selection) return {nodes:[],refs:[]};
+    if (selection.type === 'node') {
+      const node = stage.nodes.find(n => n.id === selection.id);
+      return {nodes:[node],refs:node.refs};
+    }
+    return {nodes:stage.nodes.filter(n => n.refs.includes(selection.id)),refs:[selection.id]};
+  }
+
+  function same(a,b) { return !!a && !!b && a.type === b.type && a.id === b.id; }
+
+  function refresh() {
+    if (!stage) return;
+    const selection = lock || hover || focused;
+    const {nodes,refs} = selectionData(selection);
+    const matching = new Set(nodes.map(n => n.id));
+    const activeRefs = new Set(refs);
+    const paneSelection = selection || {type:'node',id:stage.nodes[0].id};
+    const key = layout + ':' + paneSelection.type + ':' + paneSelection.id;
+    if (key !== previewKey && !(selection?.fromPreview && previewKey)) {
+      const preview = selectionData(paneSelection);
+      $('related-title').textContent = preview.nodes.length === 1
+        ? preview.nodes[0].label : '此段文字对应 ' + preview.nodes.length + ' 个节点';
+      $('related-detail').textContent = preview.nodes.length === 1
+        ? preview.nodes[0].detail || '' : preview.nodes.map(node => node.label).join('、');
+      $('compact-list').replaceChildren(...(layout === 'stack'
+        ? orderedRefs(preview.refs).map(id => sourceArticle(sourceMap.get(id),true)) : []));
+      previewKey = key;
+    }
+    for (const node of $('rows').querySelectorAll('.node')) {
+      node.classList.toggle('is-active',matching.has(node.dataset.node));
+      node.setAttribute('aria-pressed',String(!!lock && matching.has(node.dataset.node)));
+    }
+    for (const source of sourceScroll.querySelectorAll('.source')) {
+      const active = activeRefs.has(source.dataset.source);
+      source.classList.toggle('is-active',active);
+      source.querySelector('button').setAttribute('aria-pressed',String(active && !!lock));
+    }
+    $('clear').hidden = !lock;
+    $('status').textContent = lock
+      ? '已锁定 · ' + nodes.length + ' 个节点 · ' + refs.length + ' 段原文'
+      : layout === 'side' ? '左右对照' : '上下排列';
+  }
+
+  function locate(target) {
+    const node = target.closest('[data-node]');
+    if (node) return {type:'node',id:node.dataset.node};
+    const source = target.closest('[data-source]');
+    return source ? {type:'source',id:source.dataset.source,fromPreview:!!source.closest('#compact-list')} : null;
+  }
+
+  function scrollWithin(container,item) {
+    if (!item || !item.getClientRects().length) return;
+    const outer = container.getBoundingClientRect();
+    const inner = item.getBoundingClientRect();
+    if (inner.top < outer.top || inner.bottom > outer.bottom) {
+      container.scrollTop += inner.top - outer.top - 10;
+    }
+    if (inner.left < outer.left || inner.right > outer.right) {
+      container.scrollLeft += inner.left - outer.left - 10;
+    }
+  }
+
+  function clearSelection() {
+    lock = hover = focused = null;
+    refresh();
+  }
+
+  function locateEvidence(nodeId, scrollPage) {
+    sourceScroll.scrollTop = 0;
+    if (layout === 'side') {
+      $('all-sources').open = true;
+      const node = stage.nodes.find(item => item.id === nodeId);
+      const ref = orderedRefs(node.refs)[0];
+      const item = Array.from($('source-list').children).find(row => row.dataset.source === ref);
+      scrollWithin(sourceScroll,item);
+    } else if (scrollPage) {
+      const firstEvidence = $('compact-list').firstElementChild;
+      if (firstEvidence && firstEvidence.getBoundingClientRect().top + 80 > innerHeight) {
+        firstEvidence.scrollIntoView({block:'nearest'});
+      }
+    }
+  }
+
+  board.addEventListener('pointerover',event => {
+    const next = locate(event.target);
+    if (event.pointerType !== 'touch' && !same(hover,next) && !lock) {
+      hover = next;
+      refresh();
+    }
+  });
+  board.addEventListener('pointerout',event => {
+    const next = event.relatedTarget instanceof Element ? locate(event.relatedTarget) : null;
+    if (same(next,hover) || (event.relatedTarget instanceof Element &&
+        event.relatedTarget.closest('#compact-list') && hover?.type === 'node')) return;
+    if (!next && !lock) { hover = null; refresh(); }
+  });
+  board.addEventListener('pointerleave',() => { hover = null; refresh(); });
+  board.addEventListener('focusin',event => {
+    focused = locate(event.target);
+    refresh();
+  });
+  board.addEventListener('focusout',event => {
+    if (!event.relatedTarget || !board.contains(event.relatedTarget)) { focused = null; refresh(); }
+  });
+  board.addEventListener('click',event => {
+    if (event.target.closest('summary') || String(window.getSelection())) return;
+    const target = event.target.closest('button[data-node],[data-source]');
+    if (!target) return;
+    const selection = locate(target);
+    if (same(lock,selection)) { clearSelection(); return; }
+    lock = selection;
+    refresh();
+    if (selection.type === 'node') {
+      locateEvidence(selection.id,true);
+    } else {
+      const item = Array.from($('rows').querySelectorAll('.node.is-active'))[0];
+      scrollWithin(graphScroll,item);
+    }
+  });
+  $('clear').addEventListener('click',clearSelection);
+  document.addEventListener('keydown',event => {
+    if (event.key === 'Escape' && lock) clearSelection();
+  });
+  document.title = data.title + ' · 图文联动阅读';
+  $('page-title').textContent = data.title;
+  if (data.sourceLabel) {
+    $('source-label').textContent = data.sourceLabel;
+    $('source-label').hidden = false;
+  }
+  function navigationButton(title,index,activate) {
+    const button = element('button','stage',title);
+    button.type = 'button';
+    button.dataset.index = String(index);
+    button.addEventListener('click',() => { if (index !== activeStageIndex) activate(); });
+    return button;
+  }
+  $('stages').append(navigationButton('全文流程',-1,setOverview),
+    ...data.stages.map((section,index) => navigationButton(section.title,index,() => setStage(index))));
+  $('overview-toggle').addEventListener('click',() => {
+    overviewExpanded = $('overview-toggle').getAttribute('aria-expanded') !== 'true';
+    overviewBranchChoices.clear();
+    overviewPhaseChoices = null;
+    renderOverview();
+  });
+  setOverview();
+  let previousWidth = board.clientWidth;
+  new ResizeObserver(() => {
+    const width = board.clientWidth;
+    if (width !== previousWidth) { previousWidth = width; arrange(); }
+  }).observe(board);
+  new ResizeObserver(queueDraw).observe($('rows'));
+  let previousOverviewWidth = overview.clientWidth;
+  new ResizeObserver(() => {
+    const width = overview.clientWidth;
+    if (width !== previousOverviewWidth) { previousOverviewWidth = width; queueOverviewDraw(); }
+  }).observe(overview);
+  matchMedia('(prefers-color-scheme: dark)').addEventListener('change',() => {
+    queueDraw();
+    queueOverviewDraw();
+  });
+})();
+</script>
+</body>
+</html>
