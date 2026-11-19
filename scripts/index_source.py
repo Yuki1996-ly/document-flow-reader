@@ -1,6 +1,7 @@
 """Index exact source passages for an offline document workflow."""
 
 import argparse
+from hashlib import sha256
 import json
 from pathlib import Path
 import re
@@ -113,17 +114,18 @@ def write_index(output, content, force):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("source", type=Path, help="UTF-8 text, transcript, SRT or WebVTT file")
+    parser.add_argument("source", type=Path, help="PDF, UTF-8 text, transcript, SRT or WebVTT file")
     parser.add_argument("output", type=Path, help="output JSON source index")
     parser.add_argument(
         "--mode", choices=("paragraph", "line", "bilingual-pairs", "subtitle"),
-        default="paragraph", help="how to split the source (default: paragraph)"
+        help="how to split text (default: paragraph); PDF uses physical pages"
     )
     parser.add_argument(
         "--zh-line", choices=("first", "second"),
         help="Chinese line within each explicit bilingual pair (default: second)"
     )
     parser.add_argument("--force", action="store_true", help="overwrite an existing output index")
+    parser.add_argument("--source-id", help="give this file a unique namespace, for example talk or slides")
     args = parser.parse_args()
     if args.zh_line and args.mode != "bilingual-pairs":
         parser.error("--zh-line requires --mode bilingual-pairs")
@@ -132,15 +134,33 @@ def main():
             raise ValueError("output must have a .json extension")
         if args.output.resolve() == args.source.resolve():
             raise ValueError("output must differ from the original source")
-        with args.source.open(encoding="utf-8-sig", newline="") as handle:
-            lines = physical_lines(handle.read())
-        passages = [
-            {"id": f"s{number:05d}", **passage}
-            for number, passage in enumerate(source_passages(lines, args.mode, args.zh_line), 1)
-        ]
+        is_pdf = args.source.suffix.lower() == ".pdf"
+        namespace = args.source_id if args.source_id is not None else ("pdf" if is_pdf else None)
+        if namespace is not None and (not namespace.strip() or ":" in namespace or namespace != namespace.strip()):
+            raise ValueError("--source-id must be nonblank without colons or surrounding spaces")
+        content = args.source.read_bytes()
+        if is_pdf:
+            if args.mode:
+                raise ValueError("--mode applies only to text inputs; PDF pages are indexed automatically")
+            from pdf_source import pdf_passages
+            excerpts = pdf_passages(content)
+        else:
+            lines = physical_lines(content.decode("utf-8-sig"))
+            excerpts = source_passages(lines, args.mode or "paragraph", args.zh_line)
+        passages = []
+        for number, passage in enumerate(excerpts, 1):
+            key = f"{'p' if is_pdf else 's'}{number:05d}"
+            if namespace is not None:
+                key = f"{namespace}:{key}"
+                passage.update(sourceId=namespace, sourceName=args.source.name)
+            if "zh" in passage:
+                passage["translationOrigin"] = "source"
+            passages.append({"id": key, **passage})
         if not passages:
             raise ValueError("no nonblank source passages found")
         index = {"version": 1, "sourceLabel": args.source.name, "sources": passages}
+        if namespace is not None:
+            index.update(sourceId=namespace, sha256=sha256(content).hexdigest())
         write_index(args.output, json.dumps(index, ensure_ascii=False, indent=2) + "\n", args.force)
     except (OSError, ValueError) as error:
         print(f"index_source: {error}", file=sys.stderr)

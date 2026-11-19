@@ -97,6 +97,7 @@ nav { display: flex; flex-wrap: wrap; gap: .5rem; margin-block: 1rem; }
   position: absolute;
   transform: translate(-50%,-50%);
   padding: 2px 4px;
+  width: max-content;
   max-width: 124px;
   border-radius: 4px;
   background: var(--panel);
@@ -160,6 +161,7 @@ details .source-text { margin-top: .32rem; }
 .overview-steps { display: grid; padding-inline: 14px; padding-top: 44px; gap: 48px; }
 .overview-steps:empty { display: none; }
 .overview-step { min-width: 0; align-self: start; text-align: center; }
+.overview-step[data-parent] { border-inline-start: 2px solid var(--line); padding-inline-start: .5rem; }
 .overview-action { width: 100%; }
 .overview-branch-tag {
   display: block; padding: .18rem .3rem; font-size: .76rem; line-height: 1.35;
@@ -174,6 +176,38 @@ details .source-text { margin-top: .32rem; }
 .overview-branch-toggle:hover { background: var(--highlight); }
 .overview-branch-toggle[aria-expanded=true] { border-color: var(--active); }
 .overview-world .edge-label { max-width: 145px; }
+.edge-label[data-evidence] {
+  pointer-events: auto; color: var(--active); border: 1px solid var(--line);
+  text-decoration: underline dotted; text-underline-offset: .18em;
+}
+.evidence-tools, .page-choices, .dialog-bar {
+  display: flex; gap: .45rem; flex-wrap: wrap; align-items: center;
+}
+.evidence-tools { margin: .6rem .85rem 0; }
+.evidence-tools button, .page-choices button, .dialog-bar button, .question-ref {
+  padding: .3rem .6rem; border: 1px solid var(--line); border-radius: 6px; background: var(--panel);
+}
+.evidence-tools [aria-pressed=true], .page-choices [aria-pressed=true] {
+  background: var(--highlight); border-color: var(--active); color: var(--active);
+}
+.page-preview { padding: .65rem .85rem; }
+.page-choices { margin-bottom: .5rem; }
+.page-image { display: block; border: 1px solid var(--line); padding: 0; background: var(--panel); cursor: zoom-in; width: 100%; }
+.page-image img { display: block; max-width: 100%; margin-inline: auto; }
+.questions details { margin-top: .45rem; }
+.question-ref { margin-top: .35rem; font-size: .82rem; }
+.reader-dialog {
+  color: var(--ink); background: var(--panel); border: 1px solid var(--line);
+  border-radius: 9px; padding: .7rem; max-width: 96vw; max-height: 93vh;
+}
+.reader-dialog::backdrop { background: #08130fb8; }
+.dialog-bar { margin-bottom: .5rem; }
+.dialog-bar strong { flex: 1 1 10rem; overflow-wrap: anywhere; }
+#edge-dialog { width: min(640px,96vw); }
+#page-dialog { width: min(1400px,96vw); }
+.image-viewport { overflow: auto; max-height: 76vh; overscroll-behavior: contain; background: var(--page); cursor: grab; }
+.image-viewport img { display: block; height: auto; margin: 0 auto; max-width: none; user-select: none; }
+.image-viewport.dragging { cursor: grabbing; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 @media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; } }
 </style>
@@ -199,7 +233,7 @@ details .source-text { margin-top: .32rem; }
         <div class="overview-world" id="overview-world">
           <canvas class="lines" id="overview-arrows" aria-hidden="true"></canvas>
           <div class="overview-lanes" id="overview-lanes"></div>
-          <div class="edge-labels" id="overview-labels" aria-hidden="true"></div>
+          <div class="edge-labels" id="overview-labels"></div>
         </div>
       </div>
       <ul id="overview-edge-descriptions" class="sr" aria-label="总图节点间的连接"></ul>
@@ -219,7 +253,7 @@ details .source-text { margin-top: .32rem; }
         <div class="diagram" id="diagram">
           <canvas class="lines" id="arrows" aria-hidden="true"></canvas>
           <div class="rows" id="rows"></div>
-          <div class="edge-labels" id="edge-labels" aria-hidden="true"></div>
+          <div class="edge-labels" id="edge-labels"></div>
         </div>
       </div>
       <ul id="edge-descriptions" class="sr" aria-label="节点间的连接"></ul>
@@ -230,6 +264,16 @@ details .source-text { margin-top: .32rem; }
         <div class="related">
           <h3 id="related-title">当前节点</h3>
           <p id="related-detail"></p>
+          <div id="questions" class="questions"></div>
+        </div>
+        <div id="evidence-tools" class="evidence-tools" role="group" aria-label="证据类型" hidden>
+          <button type="button" id="view-pages" aria-controls="page-preview">原页</button>
+          <button type="button" id="view-text" aria-controls="compact-list">文字</button>
+        </div>
+        <div id="page-preview" class="page-preview" hidden>
+          <div class="page-choices" id="page-choices" role="group" aria-label="选择引用页"></div>
+          <button class="page-image" id="preview-open" type="button"><img id="preview-img" alt=""></button>
+          <p class="meta" id="preview-caption"></p>
         </div>
         <div id="compact-list" class="related-list source-list"></div>
         <details class="all-sources" id="all-sources">
@@ -241,6 +285,18 @@ details .source-text { margin-top: .32rem; }
   </div>
   <p class="foot" id="footer"></p>
 </main>
+<dialog id="edge-dialog" class="reader-dialog" aria-labelledby="edge-title">
+  <div class="dialog-bar"><strong id="edge-title"></strong><button id="edge-close" type="button" autofocus>关闭</button></div>
+  <div class="source-list" id="edge-sources"></div>
+</dialog>
+<dialog id="page-dialog" class="reader-dialog" aria-labelledby="page-title-dialog">
+  <div class="dialog-bar"><strong id="page-title-dialog"></strong>
+    <button type="button" id="image-scale">适合宽度</button><button type="button" id="image-close" autofocus>关闭</button>
+  </div>
+  <div id="image-viewport" class="image-viewport" tabindex="0" aria-label="原页图像，可滚动或拖动">
+    <img id="image-original" alt="" draggable="false">
+  </div>
+</dialog>
 <script type="application/json" id="reader-data"><!--READER_DATA--></script>
 <script>
 (() => {
@@ -267,6 +323,9 @@ details .source-text { margin-top: .32rem; }
   let hover = null;
   let focused = null;
   let previewKey = '';
+  let preferredView = 'pages';
+  let previewSources = [];
+  let activePage;
   let activeStageIndex = -1;
   let frame = 0;
   let overviewExpanded = false;
@@ -338,15 +397,26 @@ details .source-text { margin-top: .32rem; }
     return button;
   }
 
-  function sourceArticle(source, showOriginal) {
+  function sourceLocator(source) {
+    const location = source.locator || source.id;
+    return source.sourceName && !location.includes(source.sourceName)
+      ? source.sourceName + ' · ' + location : location;
+  }
+
+  function sourceArticle(source, showOriginal, interactive = true) {
     const article = element('article', 'source');
-    article.dataset.source = source.id;
-    const locator = element('button', 'source-hit', source.locator || source.id);
-    locator.type = 'button';
-    locator.dataset.sourceButton = source.id;
-    locator.setAttribute('aria-label', (source.locator || source.id) + '，锁定对应节点');
-    locator.setAttribute('aria-pressed', 'false');
+    const locator = element(interactive ? 'button' : 'strong', 'source-hit', sourceLocator(source));
+    if (interactive) {
+      article.dataset.source = source.id;
+      locator.type = 'button';
+      locator.dataset.sourceButton = source.id;
+      locator.setAttribute('aria-label', sourceLocator(source) + '，锁定对应节点');
+      locator.setAttribute('aria-pressed', 'false');
+    }
     article.append(locator);
+    if (source.zh && source.translationOrigin) {
+      article.append(element('small','meta',source.translationOrigin === 'generated' ? '整理者补译' : '原件中文'));
+    }
     article.append(element('p', 'source-text', source.zh || source.text));
     if (source.zh && source.zh !== source.text) {
       if (showOriginal) {
@@ -360,6 +430,106 @@ details .source-text { margin-top: .32rem; }
     }
     return article;
   }
+
+  function openPage(source) {
+    const image = $('image-original');
+    const viewport = $('image-viewport');
+    image.style.width = 'auto';
+    image.src = source.media;
+    image.alt = sourceLocator(source);
+    $('page-title-dialog').textContent = image.alt;
+    $('image-scale').textContent = '适合宽度';
+    $('page-dialog').showModal();
+    viewport.scrollTo(0,0);
+  }
+
+  $('image-close').addEventListener('click',() => $('page-dialog').close());
+  $('image-scale').addEventListener('click',() => {
+    const image = $('image-original');
+    const fit = image.style.width !== '100%';
+    image.style.width = fit ? '100%' : 'auto';
+    $('image-scale').textContent = fit ? '原始尺寸' : '适合宽度';
+  });
+  const viewport = $('image-viewport');
+  let drag;
+  viewport.addEventListener('pointerdown',event => {
+    if (event.pointerType !== 'mouse' || event.button !== 0) return;
+    drag = {x:event.clientX,y:event.clientY,left:viewport.scrollLeft,top:viewport.scrollTop};
+    viewport.setPointerCapture(event.pointerId);
+    viewport.classList.add('dragging');
+  });
+  viewport.addEventListener('pointermove',event => {
+    if (drag) viewport.scrollTo(drag.left + drag.x - event.clientX,drag.top + drag.y - event.clientY);
+  });
+  viewport.addEventListener('lostpointercapture',() => { drag = null; viewport.classList.remove('dragging'); });
+  $('page-dialog').addEventListener('close',() => $('image-original').removeAttribute('src'));
+
+  function evidenceButton(title, refs, text, className) {
+    const button = element('button',className,text);
+    button.type = 'button';
+    button.setAttribute('aria-label',title + '，查看依据');
+    button.addEventListener('click',() => {
+      $('edge-title').textContent = title;
+      $('edge-sources').replaceChildren(...orderedRefs(refs).map(id => {
+        const source = sourceMap.get(id);
+        const article = sourceArticle(source,true,false);
+        if (source.media) {
+          const open = element('button','question-ref','查看原页');
+          open.type = 'button';
+          open.addEventListener('click',() => openPage(source));
+          article.append(open);
+        }
+        return article;
+      }));
+      $('edge-dialog').showModal();
+    });
+    return button;
+  }
+  $('edge-close').addEventListener('click',() => $('edge-dialog').close());
+
+  function showQuestions(node) {
+    $('questions').replaceChildren(...(node?.questions || []).map(question => {
+      const details = element('details');
+      details.append(element('summary','',question.text),element('p','',question.answer || '原文未给出答案'),
+        evidenceButton(question.text,question.refs,'查看依据','question-ref'));
+      return details;
+    }));
+  }
+
+  function renderSourceViews() {
+    const pages = previewSources.filter(source => source.media);
+    const viewingPage = pages.length > 0 && preferredView === 'pages';
+    $('evidence-tools').hidden = pages.length === 0;
+    $('page-preview').hidden = !viewingPage;
+    $('compact-list').hidden = !!viewingPage;
+    $('view-pages').setAttribute('aria-pressed',String(!!viewingPage));
+    $('view-text').setAttribute('aria-pressed',String(!viewingPage));
+    if (!viewingPage) return;
+
+    if (!pages.includes(activePage)) activePage = pages[0];
+    const severalDocuments = new Set(pages.map(page => page.sourceId || page.sourceName)).size > 1;
+    $('page-choices').hidden = pages.length === 1;
+    $('page-choices').replaceChildren(...pages.map(source => {
+      const name = source.page && !severalDocuments ? '第 ' + source.page + ' 页' : sourceLocator(source);
+      const button = element('button','',name);
+      button.type = 'button';
+      button.setAttribute('aria-pressed',String(source === activePage));
+      button.addEventListener('click',() => {
+        activePage = source;
+        renderSourceViews();
+        $('page-choices').children[pages.indexOf(source)].focus({preventScroll:true});
+      });
+      return button;
+    }));
+    const label = sourceLocator(activePage);
+    $('preview-img').src = activePage.media;
+    $('preview-img').alt = label;
+    $('preview-open').setAttribute('aria-label','查看原始尺寸，' + label);
+    $('preview-caption').textContent = label + ' · 点击放大';
+  }
+  $('view-pages').addEventListener('click',() => { preferredView = 'pages'; renderSourceViews(); });
+  $('view-text').addEventListener('click',() => { preferredView = 'text'; renderSourceViews(); });
+  $('preview-open').addEventListener('click',() => openPage(activePage));
 
   function orderedRefs(refs) {
     return [...new Set(refs)].sort((a,b) => sourceOrder.get(a) - sourceOrder.get(b));
@@ -383,7 +553,10 @@ details .source-text { margin-top: .32rem; }
     const rows = layers(stage);
     desiredWidth = graphWidth(rows);
     fillRows($('rows'),rows,nodeButton);
-    const usedRefs = orderedRefs(stage.nodes.flatMap(n => n.refs));
+    const usedRefs = orderedRefs([
+      ...stage.nodes.flatMap(node => [...node.refs,...(node.questions || []).flatMap(question => question.refs)]),
+      ...stage.edges.flatMap(edge => edge.refs || [])
+    ]);
     $('source-list').replaceChildren(...usedRefs.map(id => sourceArticle(sourceMap.get(id),false)));
     describeEdges($('edge-descriptions'),stage);
     $('flow-title').textContent = stage.title;
@@ -414,6 +587,32 @@ details .source-text { margin-top: .32rem; }
     }))
   };
   const branchNames = {return:'回退',note:'说明',branch:'条件分支',next:'分支路径'};
+  const overviewGroupChanges = new Set();
+
+  function groupKey(stageId, nodeId) {
+    return JSON.stringify(['group', stageId, nodeId]);
+  }
+
+  function groupOpen(stageId, nodeId) {
+    return overviewExpanded !== overviewGroupChanges.has(groupKey(stageId,nodeId));
+  }
+
+  function groupControl(stageId, node, count) {
+    const open = groupOpen(stageId,node.id);
+    const key = groupKey(stageId,node.id);
+    const button = element('button','overview-branch-toggle',(open ? '▾ 收起' : '▸ 展开') + count + ' 个子节点');
+    button.type = 'button';
+    button.dataset.overviewKey = key;
+    button.dataset.group = node.id;
+    button.setAttribute('aria-expanded',String(open));
+    button.setAttribute('aria-label',(open ? '收起' : '展开') + node.label + '的子节点');
+    button.addEventListener('click', () => {
+      if (overviewGroupChanges.has(key)) overviewGroupChanges.delete(key);
+      else overviewGroupChanges.add(key);
+      renderOverview(button);
+    });
+    return button;
+  }
 
   function toggleOverviewBranch(entry, stageId, entries, stageLevel, button) {
     const all = entries.filter(item => item.expandable).map(item => item.index);
@@ -456,9 +655,9 @@ details .source-text { margin-top: .32rem; }
     const saved = overviewBranchChoices.get(section.id);
     const choices = saved ?? new Set();
     const full = overviewExpanded && !saved;
-    const projected = projectStage(section,choices,full,overviewExpanded);
+    const projected = projectStage(section,choices,full,overviewExpanded,id => groupOpen(section.id,id));
     const expanded = overviewExpanded || choices.size;
-    const levels = expanded ? layers(projected) : projected.nodes.map(node => [node]);
+    const levels = expanded && !projected.children ? layers(projected) : projected.nodes.map(node => [node]);
     const lane = element('div','overview-lane');
     lane.style.setProperty('--lane-width',Math.max(225, graphWidth(levels) - 28) + 'px');
     const header = element('div','overview-phase-block');
@@ -479,6 +678,12 @@ details .source-text { margin-top: .32rem; }
       action.dataset.stageId = section.id;
       action.addEventListener('click',() => openStageFromOverview(phase.index,node.id));
       step.append(action);
+      if (node.parent) {
+        step.dataset.parent = node.parent;
+        step.style.marginInlineStart = Math.min(5,projected.depth.get(node.id)) * 10 + 'px';
+      }
+      const children = projected.children?.get(node.id);
+      if (children) step.append(groupControl(section.id,node,children.length));
       const controls = branchControls(section.id,projected.branchEntries,node.id,choices,full,false);
       if (controls) step.append(controls);
       positions.set(node.id,{action,step});
@@ -513,8 +718,8 @@ details .source-text { margin-top: .32rem; }
       Array.from(column.header.children).reduce((height,child) =>
         height + child.offsetHeight + (child === column.title ? 0 : 5),0)));
     $('overview-lanes').style.setProperty('--phase-height',phaseHeight + 'px');
-    const all = allPhases && !overviewBranchChoices.size;
-    const mixed = !all && (overviewExpanded || overviewPhaseChoices?.size || overviewBranchChoices.size);
+    const all = allPhases && !overviewBranchChoices.size && !overviewGroupChanges.size;
+    const mixed = !all && (overviewExpanded || overviewPhaseChoices?.size || overviewBranchChoices.size || overviewGroupChanges.size);
     const toggle = $('overview-toggle');
     toggle.textContent = all ? '收起到一级分支' : '展开全部';
     toggle.setAttribute('aria-expanded',String(all));
@@ -541,7 +746,7 @@ details .source-text { margin-top: .32rem; }
     const positions = new Map();
     for (const edge of projection.edges) {
       const from = indexes.get(edge.from), to = indexes.get(edge.to);
-      if (to === from + 1 && !edge.label && (edge.kind || 'next') === 'next') continue;
+      if (to === from + 1 && !edge.label && !edge.refs && (edge.kind || 'next') === 'next') continue;
       const range = [Math.min(from,to),Math.max(from,to)];
       const free = intervals.findIndex(track => track.every(([left,right]) =>
         range[1] < left || range[0] > right));
@@ -568,8 +773,8 @@ details .source-text { margin-top: .32rem; }
 
     function connect(edge, points, labelPosition, fromLabel, toLabel, stageId) {
       paintEdge(ctx,edge.kind,points);
-      if (edge.label && labelPosition) {
-        const label = element('span','edge-label',edge.label);
+      if ((edge.label || edge.refs) && labelPosition) {
+        const label = edgeLabel(edge,fromLabel,toLabel);
         label.style.left = Math.max(76,Math.min(origin.width-76,labelPosition[0])) + 'px';
         label.style.top = labelPosition[1] + 'px';
         labels.push(label);
@@ -607,7 +812,7 @@ details .source-text { margin-top: .32rem; }
         id,{rect:overviewBounds(action,origin),bottom:overviewBounds(step,origin).b,label:action.textContent}
       ]));
       const driven = new Set(lane.projected.edges.filter(edge => edge.kind !== 'return').map(edge => edge.to));
-      const roots = lane.projected.nodes.filter(node => !driven.has(node.id));
+      const roots = lane.projected.nodes.filter(node => !node.parent && !driven.has(node.id));
       roots.forEach(node => {
         const target = steps.get(node.id);
         const rail = outer.l + 5;
@@ -638,7 +843,8 @@ details .source-text { margin-top: .32rem; }
         connect(edge,points,label,source.label,target.label,stageId);
       }
     }
-    $('overview-labels').replaceChildren(...labels);
+    positionLabels($('overview-labels'),labels,
+      $('overview-lanes').querySelectorAll('.node,.overview-branch-toggle,.overview-branch-tag'),ctx);
     $('overview-edge-descriptions').replaceChildren(...descriptions);
   }
 
@@ -729,6 +935,69 @@ details .source-text { margin-top: .32rem; }
     ctx.fill();
   }
 
+  function edgeLabel(edge, from, to) {
+    if (!edge.refs?.length) {
+      const label = element('span','edge-label',edge.label);
+      label.setAttribute('aria-hidden','true');
+      return label;
+    }
+    const title = from + ' → ' + to + (edge.label ? ' · ' + edge.label : '');
+    const button = evidenceButton(title,edge.refs,edge.label || '连线依据','edge-label');
+    button.dataset.evidence = 'true';
+    return button;
+  }
+
+  // Place measured labels in the nearest free gap between the controls and earlier labels.
+  function positionLabels(layer, labels, controls, ctx) {
+    layer.replaceChildren(...labels);
+    if (!labels.length) return;
+    const bounds = layer.getBoundingClientRect();
+    const occupied = Array.from(controls,control => {
+      const box = control.getBoundingClientRect();
+      return {l:box.left-bounds.left,r:box.right-bounds.left,t:box.top-bounds.top,b:box.bottom-bounds.top};
+    });
+    const sizes = labels.map(label => label.getBoundingClientRect());
+    const padding = 3;
+    labels.forEach((label,index) => {
+      const w = sizes[index].width / 2, h = sizes[index].height / 2;
+      const anchorX = parseFloat(label.style.left), anchorY = parseFloat(label.style.top);
+      const ys = new Set([Math.max(h,Math.min(bounds.height-h,anchorY)),h,bounds.height-h]);
+      for (const box of occupied) { ys.add(box.t-h-padding); ys.add(box.b+h+padding); }
+      let best = null, cost = Infinity;
+      for (const y of [...ys].sort((a,b) => Math.abs(a-anchorY)-Math.abs(b-anchorY))) {
+        const dy = y-anchorY;
+        if (dy*dy > cost) break;
+        if (y < h || y+h > bounds.height+.01) continue;
+        const row = occupied.filter(box => y+h+padding > box.t+.01 && y-h-padding < box.b-.01)
+          .sort((a,b) => a.l-b.l);
+        let left = w;
+        function consider(right) {
+          if (right < left) return;
+          const x = Math.max(left,Math.min(right,anchorX));
+          const score = (x-anchorX)**2 + dy*dy;
+          if (score < cost) { best = {x,y}; cost = score; }
+        }
+        for (const box of row) {
+          consider(Math.min(bounds.width-w,box.l-w-padding));
+          left = Math.max(left,box.r+w+padding);
+        }
+        consider(bounds.width-w);
+        if (cost === 0) break;
+      }
+      const {x,y} = best || {x:anchorX,y:anchorY};
+      label.style.left = x+'px';
+      label.style.top = y+'px';
+      occupied.push({l:x-w,r:x+w,t:y-h,b:y+h});
+      if (best && cost > 400) {
+        ctx.save();
+        ctx.lineWidth = 1;
+        ctx.globalAlpha = .65;
+        ctx.beginPath(); ctx.moveTo(anchorX,anchorY); ctx.lineTo(x,y); ctx.stroke();
+        ctx.restore();
+      }
+    });
+  }
+
   function drawDiagram(section, diagram, surface, rows, edgeLabels) {
     const graphRect = diagram.getBoundingClientRect();
     const width = graphRect.width;
@@ -744,7 +1013,6 @@ details .source-text { margin-top: .32rem; }
       }];
     }));
     const labels = [];
-    const labelRows = new Map();
     const siblingCounts = new Map();
     for (const edge of section.edges) {
       const a = locations.get(edge.from);
@@ -784,20 +1052,16 @@ details .source-text { margin-top: .32rem; }
         labelY = b.t-24;
       }
       paintEdge(ctx,edge.kind,points);
-      if (edge.label) {
-        const label = element('span','edge-label',edge.label);
+      if (edge.label || edge.refs) {
+        const label = edgeLabel(edge,section.nodes.find(n => n.id === edge.from).label,
+          section.nodes.find(n => n.id === edge.to).label);
         const center = Math.max(64,Math.min(width-64,labelX));
-        const rowKey = Math.round(labelY/10);
-        const occupied = labelRows.get(rowKey) || [];
-        if (occupied.some(x => Math.abs(x-center)<112)) labelY -= 16;
-        occupied.push(center);
-        labelRows.set(rowKey,occupied);
         label.style.left = center + 'px';
         label.style.top = labelY + 'px';
         labels.push(label);
       }
     }
-    edgeLabels.replaceChildren(...labels);
+    positionLabels(edgeLabels,labels,rows.querySelectorAll('.node'),ctx);
   }
 
   function selectionData(selection) {
@@ -806,7 +1070,11 @@ details .source-text { margin-top: .32rem; }
       const node = stage.nodes.find(n => n.id === selection.id);
       return {nodes:[node],refs:node.refs};
     }
-    return {nodes:stage.nodes.filter(n => n.refs.includes(selection.id)),refs:[selection.id]};
+    const endpoints = new Set(stage.edges.filter(edge => edge.refs?.includes(selection.id))
+      .flatMap(edge => [edge.from,edge.to]));
+    const nodes = stage.nodes.filter(node => endpoints.has(node.id) || node.refs.includes(selection.id)
+      || node.questions?.some(question => question.refs.includes(selection.id)));
+    return {nodes,refs:[selection.id]};
   }
 
   function same(a,b) { return !!a && !!b && a.type === b.type && a.id === b.id; }
@@ -819,14 +1087,21 @@ details .source-text { margin-top: .32rem; }
     const activeRefs = new Set(refs);
     const paneSelection = selection || {type:'node',id:stage.nodes[0].id};
     const key = layout + ':' + paneSelection.type + ':' + paneSelection.id;
-    if (key !== previewKey && !(selection?.fromPreview && previewKey)) {
+    if (key !== previewKey && !((!selection || selection.fromPreview) && previewKey)) {
       const preview = selectionData(paneSelection);
       $('related-title').textContent = preview.nodes.length === 1
         ? preview.nodes[0].label : '此段文字对应 ' + preview.nodes.length + ' 个节点';
       $('related-detail').textContent = preview.nodes.length === 1
         ? preview.nodes[0].detail || '' : preview.nodes.map(node => node.label).join('、');
-      $('compact-list').replaceChildren(...(layout === 'stack'
-        ? orderedRefs(preview.refs).map(id => sourceArticle(sourceMap.get(id),true)) : []));
+      const selectedNode = paneSelection.type === 'node' ? preview.nodes[0] : null;
+      showQuestions(selectedNode);
+      previewSources = orderedRefs(preview.refs).map(id => sourceMap.get(id));
+      const hasPages = previewSources.some(source => source.media);
+      const excerpts = previewSources.filter(source => !source.media);
+      const compactSources = hasPages && excerpts.length ? excerpts : previewSources;
+      $('compact-list').replaceChildren(...(layout === 'stack' || hasPages || selectedNode?.questions?.length
+        ? compactSources.map(source => sourceArticle(source,true)) : []));
+      renderSourceViews();
       previewKey = key;
     }
     for (const node of $('rows').querySelectorAll('.node')) {
@@ -870,14 +1145,14 @@ details .source-text { margin-top: .32rem; }
 
   function locateEvidence(nodeId, scrollPage) {
     sourceScroll.scrollTop = 0;
-    if (layout === 'side') {
+    if (layout === 'side' && !previewSources.some(source => source.media) && !$('questions').childElementCount) {
       $('all-sources').open = true;
       const node = stage.nodes.find(item => item.id === nodeId);
       const ref = orderedRefs(node.refs)[0];
       const item = Array.from($('source-list').children).find(row => row.dataset.source === ref);
       scrollWithin(sourceScroll,item);
-    } else if (scrollPage) {
-      const firstEvidence = $('compact-list').firstElementChild;
+    } else if (layout === 'stack' && scrollPage) {
+      const firstEvidence = $('page-preview').hidden ? $('compact-list').firstElementChild : $('page-preview');
       if (firstEvidence && firstEvidence.getBoundingClientRect().top + 80 > innerHeight) {
         firstEvidence.scrollIntoView({block:'nearest'});
       }
@@ -922,7 +1197,7 @@ details .source-text { margin-top: .32rem; }
   });
   $('clear').addEventListener('click',clearSelection);
   document.addEventListener('keydown',event => {
-    if (event.key === 'Escape' && lock) clearSelection();
+    if (event.key === 'Escape' && lock && !document.querySelector('dialog[open]')) clearSelection();
   });
   document.title = data.title + ' · 图文联动阅读';
   $('page-title').textContent = data.title;
@@ -942,6 +1217,7 @@ details .source-text { margin-top: .32rem; }
   $('overview-toggle').addEventListener('click',() => {
     overviewExpanded = $('overview-toggle').getAttribute('aria-expanded') !== 'true';
     overviewBranchChoices.clear();
+    overviewGroupChanges.clear();
     overviewPhaseChoices = null;
     renderOverview();
   });

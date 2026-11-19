@@ -68,17 +68,15 @@ function firstLevelPaths(stage, {forks, scopes}) {
   return paths;
 }
 
-function projectStage(stage, expandedBranches, showAll, keepMainline = false) {
+function projectFlatStage(stage, expandedBranches, showAll, keepMainline, groupIds) {
   const analysis = branchScopes(stage);
   const paths = firstLevelPaths(stage,analysis);
   const branchEntries = paths.map(({edge,index,edges}) => ({edge,index,expandable:edges.length > 1}));
   if (showAll) return {nodes:stage.nodes,edges:stage.edges,branchEntries};
 
   const visibleNodes = new Set(paths.map(({edge}) => edge.to));
-  if (keepMainline) {
-    for (const {id} of stage.nodes) {
-      if (analysis.scopes.get(id).size === 0) visibleNodes.add(id);
-    }
+  for (const {id} of stage.nodes) {
+    if ((keepMainline || groupIds?.has(id)) && analysis.scopes.get(id).size === 0) visibleNodes.add(id);
   }
   for (const path of paths) {
     if (!expandedBranches.has(path.index) || path.edges.length < 2) continue;
@@ -88,6 +86,40 @@ function projectStage(stage, expandedBranches, showAll, keepMainline = false) {
   const nodes = stage.nodes.filter(node => visibleNodes.has(node.id));
   const edges = stage.edges.filter(edge => visibleNodes.has(edge.from) && visibleNodes.has(edge.to));
   return {nodes,edges,branchEntries};
+}
+
+function projectStage(stage, expandedBranches, showAll, keepMainline = false, isGroupOpen = () => showAll) {
+  if (!stage.nodes.some(node => node.parent)) {
+    return projectFlatStage(stage, expandedBranches, showAll, keepMainline);
+  }
+
+  const children = new Map();
+  const roots = stage.nodes.filter(node => !node.parent);
+  const rootIds = new Set(roots.map(node => node.id));
+  for (const node of stage.nodes) {
+    if (!node.parent) continue;
+    if (!children.has(node.parent)) children.set(node.parent, []);
+    children.get(node.parent).push(node);
+  }
+
+  // A parent describes a breakdown. Only authored edges express execution order.
+  const rootGraph = {nodes:roots, edges:stage.edges.filter(edge => rootIds.has(edge.from) && rootIds.has(edge.to))};
+  const projected = projectFlatStage(rootGraph, expandedBranches, showAll, keepMainline, children);
+  const nodes = [];
+  const depth = new Map();
+  const stack = projected.nodes.map(node => ({node, level:0})).reverse();
+  while (stack.length) {
+    const {node, level} = stack.pop();
+    nodes.push(node);
+    depth.set(node.id, level);
+    const direct = children.get(node.id);
+    if (!direct || !isGroupOpen(node.id)) continue;
+    for (let i = direct.length - 1; i >= 0; i--) stack.push({node:direct[i], level:level+1});
+  }
+  return {
+    nodes, children, depth, branchEntries:projected.branchEntries,
+    edges:stage.edges.filter(edge => depth.has(edge.from) && depth.has(edge.to))
+  };
 }
 
 function compactStageMap(map) {

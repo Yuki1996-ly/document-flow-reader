@@ -1,6 +1,6 @@
 # 阅读页数据格式
 
-输入是 UTF-8 JSON。新流程使用两份文件。`sources.json` 保管原文，`flow.json` 描述节点和连线，通过 `refs` 关联原文。
+输入是 UTF-8 JSON。一份流程可以引用一个或多个来源索引。索引保管原文，`flow.json` 描述节点、关系及可选的问答，通过 `refs` 指向证据。
 
 ## 原文索引 `sources.json`
 
@@ -32,6 +32,22 @@ python scripts/index_source.py INPUT.txt sources.json
 | `subtitle` | SRT 或 WebVTT 字幕，以字幕时间范围和行号定位。 |
 
 索引保持片段内容、片段内换行及首尾空格。输出文件已存在时可用 `--force` 覆盖。
+
+### 多份材料与 PDF 原页
+
+为每份附件选一个独立的 `--source-id`，例如 `talk` 和 `slides`。同一份材料的中外文对照段可以共用一个索引。不同文件可根据内容共同支持一个节点，也可以单独引用。示例命令从 skill 根目录运行。
+
+```text
+python scripts/index_source.py transcript.txt talk.json --source-id talk
+python scripts/index_source.py lecture.pdf slides.json --source-id slides
+python scripts/build_reader.py flow.json reader.html --source-index talk.json --source-index slides.json --pdf-images slides lecture.pdf
+```
+
+文本 ID 形如 `talk:s00001`，PDF 第 22 个物理页为 `slides:p00022`。索引中的 `sourceId` 标识文件，`sourceName` 和 `locator` 供读者辨认，`page` 从 1 开始。需要原页图时传 `--pdf-images 来源ID PDF路径`，可以重复传入。构建器核对 PDF 与索引，只渲染并内嵌实际引用的页。图片页应查看原图核实其内容；文字抽取为空时直接引用该页，避免凭占位文字推断图意。
+
+纯文本流程只需 Python 标准库。PDF 索引需要 `pypdfium2`，嵌图另需 `Pillow`。优先使用已有这两个包的 Python 解释器，例如 Codex 桌面版提供的工作区 Python，Claude Code 也可执行同一个解释器。独立 Python 环境可通过 `python -m pip install pypdfium2 Pillow` 添加。
+
+命名索引记录原文件的 SHA-256。需锁定输入版本时，可将相关索引的 `sha256` 原样抄入流程的 `sourceFingerprints`，例如 `{"talk":"…","slides":"…"}`（实际填完整的 64 位十六进制值）。替换同名附件后应重建索引并复核引用。
 
 ## 流程 `flow.json`
 
@@ -65,8 +81,14 @@ python scripts/index_source.py INPUT.txt sources.json
 | `sourceTranslations` | 可选。形如 `{ "s00001": "中文译文" }` 的对象。仅为已被引用且索引中没有 `zh` 的片段提供辅助译文，保留索引中的 `text`。 |
 | `stages` | 非空列表。每阶段有唯一 `id`、中文 `title`、非空 `nodes` 和 `edges`。按阅读顺序排列阶段及节点。 |
 | `stageLinks` | 可选。总图中的阶段间连线，使用同一连线格式，`from` 和 `to` 都填写阶段 ID。只填写原文支持的关系。省略时箭头表示数组中的阅读顺序。传空列表时省略阶段间连线。 |
-| `nodes` | 每节点包含阶段内唯一的 `id`、短中文 `label` 和非空 `refs`。可选 `detail` 为中文说明，`kind` 见下表。 |
-| `edges` | 可为空。每条有阶段内有效节点 ID `from` 与 `to`，可选 `kind` 和 `label`。连线须由原文支持。 |
+| `nodes` | 每节点包含阶段内唯一的 `id`、短中文 `label` 和非空 `refs`。可选 `detail` 为中文说明，`kind` 见下表。可选 `parent` 和 `questions` 见下文。 |
+| `edges` | 可为空。每条有阶段内有效节点 ID `from` 与 `to`，可选 `kind`、`label` 和非空 `refs`。引用应能解释这条线的方向或条件。阶段间 `stageLinks` 使用同一格式。 |
+
+### 可展开的子步骤、条件与提问
+
+- **同一个操作的子步骤**。子节点的 `parent` 填同阶段的父节点 ID，可以嵌套，不能循环。父子只表示内容包含。若子步骤之间确有执行顺序，用真实的 `edges` 另行连接。总图默认折叠子步骤，支持就地逐层展开。
+- **改变执行方向的关系**。可写 `{"from":"verify","to":"repair","kind":"branch","label":"复核仍超差","refs":["log:s00008"]}`。核对“为何走这条路”的证据可能与起止节点的证据不同。
+- **核对问题**。在相关节点上放 `"questions":[{"text":"修正后差值是多少？","refs":["log:s00008"]}]`。原文明确回答时增加 `"answer":"…"` 并引用支持回答的原句。原文未回答时省略 `answer`，读者可打开问题查看缺口的出处。分类、问答和原页均按需出现。
 
 节点和阶段 ID 是稳定的非空字符串，可使用 `verify-result` 之类的短标识。证据 ID 来自索引。同一节点可引用多段，同一段也可被多个节点引用。阶段数组决定导航顺序。原文明确记载阶段之间的先后、互斥路线或重试时，用 `stageLinks` 表达。例如 `{"from":"verify","to":"repair","kind":"branch","label":"验收未通过"}`。
 
